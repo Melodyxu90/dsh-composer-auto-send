@@ -1,0 +1,52 @@
+{
+  "name": "dsh-composer-auto-send",
+  "version": "1.0.0",
+  "description": "Auto-send the DSH composer after voice input finishes writing the draft. Currently tested with Doubao Input Method; not tied to a specific shortcut.",
+  "license": "MIT",
+  "author": "Melodyxu90",
+  "homepage": "https://github.com/Melodyxu90/dsh-composer-auto-send#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Melodyxu90/dsh-composer-auto-send.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Melodyxu90/dsh-composer-auto-send/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "doubao",
+    "voice-input",
+    "auto-send",
+    "composer"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

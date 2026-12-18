@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Release to send",
+    "description": "Voice-friendly auto-send. After your input method finishes writing the draft, it is sent once the text has settled for about half a second. Currently tested with Doubao Input Method; not tied to a specific shortcut. Reads the composer draft only—no microphone access or audio upload."
+  }
+}
