@@ -1,6 +1,6 @@
 {
   "name": "dsh-composer-auto-send",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Auto-send the DSH composer after voice input finishes writing the draft. Currently tested with Doubao Input Method; not tied to a specific shortcut.",
   "license": "MIT",
   "author": "Melodyxu90",
