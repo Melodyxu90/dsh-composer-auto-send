@@ -7,16 +7,20 @@ window.__ModuleLoader__.load({
     const NS = 'auto-send'
     const STORAGE_KEY = 'dsh.auto-send.enabled.v1'
     const SETTLE_MS = 450
+    const COUNTDOWN_MS = 2500
+    const COUNTDOWN_TICK_MS = 100
     const NOTICE_MS = 1600
 
     const STRINGS = {
       zh: {
         label: '松手即发',
         'switch.aria': '松手即发：输入框自动发送开关',
-        'hint.on': '松手即发：已开启。用语音输入法说话（豆包：按住 Command），松手后文字停稳约 0.45 秒会自动发送；普通键盘打字不会触发。点击关闭。',
+        'hint.on': '松手即发：已开启。用语音输入法说话（豆包：按住 Command），文字停稳 0.45 秒后会开始 2.5 秒倒计时，倒计时中按任意键或点击可取消，结束才自动发送；普通键盘打字不会触发。点击关闭。',
         'hint.off': '松手即发：已关闭。点击开启。',
         'status.composing': '正在输入…',
-        'status.settling': '即将发送…',
+        'status.settling': '文字停稳中…',
+        'status.countdown': '{seconds} 秒后发送 · 任意键取消',
+        'status.cancelled': '已取消，草稿保留',
         'status.sent': '已提交',
         'status.blocked': '未发送：输入框正忙',
         'status.failed': '未发送：提交失败',
@@ -24,10 +28,12 @@ window.__ModuleLoader__.load({
       en: {
         label: 'Release to send',
         'switch.aria': 'Release to send: automatic composer submission switch',
-        'hint.on': 'Release to send is on. Dictate in the composer with a voice input method (Doubao: hold Command); about 0.45 s after you release and the text settles, the draft is sent. Ordinary keyboard typing will not trigger it. Click to turn off.',
+        'hint.on': 'Release to send is on. Dictate in the composer with a voice input method (Doubao: hold Command). After the text settles for 0.45 s, a 2.5 s countdown starts; any key or click cancels it, and the draft is sent when it ends. Ordinary keyboard typing will not trigger it. Click to turn off.',
         'hint.off': 'Release to send is off. Click to turn on.',
         'status.composing': 'Composing…',
-        'status.settling': 'Sending soon…',
+        'status.settling': 'Settling text…',
+        'status.countdown': '{seconds}s to send · any key cancels',
+        'status.cancelled': 'Cancelled — draft kept',
         'status.sent': 'Submitted',
         'status.blocked': 'Not sent: composer busy',
         'status.failed': 'Not sent: submit failed',
@@ -37,6 +43,8 @@ window.__ModuleLoader__.load({
     const STATUS_TONE = {
       composing: 'active',
       settling: 'active',
+      countdown: 'warn',
+      cancelled: 'warn',
       sent: 'ok',
       blocked: 'error',
       failed: 'error',
@@ -49,9 +57,9 @@ window.__ModuleLoader__.load({
       '.das-toggle:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }',
       '.das-dot { box-sizing: border-box; width: 7px; height: 7px; flex: none; border: 1.5px solid currentColor; border-radius: 50%; background: transparent; opacity: .6; }',
       '.das-toggle[aria-checked="true"] .das-dot { border-color: var(--dsw-alias-state-success-primary, currentColor); background: var(--dsw-alias-state-success-primary, currentColor); opacity: 1; }',
-      '.das-toggle[data-status="composing"] .das-dot, .das-toggle[data-status="settling"] .das-dot { animation: das-pulse .9s ease-in-out infinite; }',
+      '.das-toggle[data-status="composing"] .das-dot, .das-toggle[data-status="settling"] .das-dot, .das-toggle[data-status="countdown"] .das-dot { animation: das-pulse .9s ease-in-out infinite; }',
       '@keyframes das-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }',
-      '@media (prefers-reduced-motion: reduce) { .das-toggle[data-status="composing"] .das-dot, .das-toggle[data-status="settling"] .das-dot { animation: none; opacity: 1; } }',
+      '@media (prefers-reduced-motion: reduce) { .das-toggle[data-status="composing"] .das-dot, .das-toggle[data-status="settling"] .das-dot, .das-toggle[data-status="countdown"] .das-dot { animation: none; opacity: 1; } }',
       '.das-status { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary); white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }',
       '.das-status:empty { display: none; }',
       '.das-status[data-tone="active"] { color: var(--dsw-alias-brand-primary); }',
@@ -81,10 +89,18 @@ window.__ModuleLoader__.load({
     }
 
     function AutoSend(props) {
-      const t = typeof props.t === 'function' ? props.t : function (key) { return STRINGS.zh[key] || key }
+      const t = typeof props.t === 'function' ? props.t : function (key, params) {
+        const template = STRINGS.zh[key] || key
+        return params
+          ? template.replace(/\{(\w+)\}/g, function (match, name) {
+            return params[name] === undefined ? match : String(params[name])
+          })
+          : template
+      }
       const input = props.useInput(function (state) { return state })
       const [enabled, setEnabled] = React.useState(readEnabled)
       const [status, setStatus] = React.useState('idle')
+      const [countdownRemaining, setCountdownRemaining] = React.useState(COUNTDOWN_MS)
 
       const inputRef = React.useRef(input)
       const actionsRef = React.useRef(props.inputActions)
@@ -120,18 +136,22 @@ window.__ModuleLoader__.load({
         if (!pending) return
         pendingRef.current = null
         if (pending.settleTimer) window.clearTimeout(pending.settleTimer)
+        if (pending.countdownTimer) window.clearTimeout(pending.countdownTimer)
+        if (pending.tickTimer) window.clearInterval(pending.tickTimer)
         pending.settleTimer = 0
+        pending.countdownTimer = 0
+        pending.tickTimer = 0
       }
 
       function scheduleSettle(pending) {
         if (pending.settleTimer) window.clearTimeout(pending.settleTimer)
         pending.settleTimer = window.setTimeout(function () {
           pending.settleTimer = 0
-          settleAndSend(pending)
+          beginCountdown(pending)
         }, SETTLE_MS)
       }
 
-      function settleAndSend(pending) {
+      function beginCountdown(pending) {
         if (pendingRef.current !== pending) return
         if (!enabledRef.current) {
           clearPending()
@@ -150,8 +170,42 @@ window.__ModuleLoader__.load({
           return
         }
 
+        setCountdownRemaining(COUNTDOWN_MS)
+        setStatus('countdown')
+        const deadline = Date.now() + COUNTDOWN_MS
+        pending.tickTimer = window.setInterval(function () {
+          if (pendingRef.current !== pending) return
+          setCountdownRemaining(Math.max(0, deadline - Date.now()))
+        }, COUNTDOWN_TICK_MS)
+        pending.countdownTimer = window.setTimeout(function () {
+          pending.countdownTimer = 0
+          if (pending.tickTimer) {
+            window.clearInterval(pending.tickTimer)
+            pending.tickTimer = 0
+          }
+          submitPending(pending)
+        }, COUNTDOWN_MS)
+      }
+
+      function submitPending(pending) {
+        if (pendingRef.current !== pending) return
         pendingRef.current = null
         pending.settleTimer = 0
+        pending.countdownTimer = 0
+        pending.tickTimer = 0
+        if (!enabledRef.current) {
+          setStatus('idle')
+          return
+        }
+        const state = inputRef.current
+        if (!state || state.phase !== 'plain') {
+          showNotice('blocked')
+          return
+        }
+        if (!pending.hasFreshText || !state.draft.trim() || state.draft === pending.baseDraft) {
+          setStatus('idle')
+          return
+        }
         try {
           if (!actionsRef.current || typeof actionsRef.current.submit !== 'function') {
             showNotice('failed')
@@ -191,6 +245,15 @@ window.__ModuleLoader__.load({
         pending.lastDraft = draft
         if (draft.trim() !== '' && draft !== pending.baseDraft) {
           pending.hasFreshText = true
+          if (pending.countdownTimer) {
+            window.clearTimeout(pending.countdownTimer)
+            pending.countdownTimer = 0
+          }
+          if (pending.tickTimer) {
+            window.clearInterval(pending.tickTimer)
+            pending.tickTimer = 0
+          }
+          setCountdownRemaining(COUNTDOWN_MS)
           setStatus('settling')
           scheduleSettle(pending)
         }
@@ -240,7 +303,7 @@ window.__ModuleLoader__.load({
           }
           if (pendingRef.current) {
             clearPending()
-            setStatus('idle')
+            showNotice('cancelled')
           }
         }
 
@@ -248,7 +311,7 @@ window.__ModuleLoader__.load({
           if (compositionRef.current) compositionRef.current.typed = true
           if (pendingRef.current) {
             clearPending()
-            setStatus('idle')
+            showNotice('cancelled')
           }
         }
 
@@ -305,7 +368,11 @@ window.__ModuleLoader__.load({
       }, [enabled])
 
       const hint = t(enabled ? 'hint.on' : 'hint.off')
-      const statusText = status === 'idle' ? '' : t('status.' + status)
+      const statusText = status === 'idle'
+        ? ''
+        : status === 'countdown'
+          ? t('status.countdown', { seconds: (countdownRemaining / 1000).toFixed(1) })
+          : t('status.' + status)
 
       return h(
         React.Fragment,
@@ -334,8 +401,8 @@ window.__ModuleLoader__.load({
             'span',
             {
               className: 'das-status',
-              role: 'status',
-              'aria-live': 'polite',
+              role: status === 'countdown' ? undefined : 'status',
+              'aria-live': status === 'countdown' ? 'off' : 'polite',
               'aria-atomic': true,
               'data-tone': STATUS_TONE[status] || 'none',
             },
